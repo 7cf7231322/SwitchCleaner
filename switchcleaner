@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd /opt/switchcleaner
+case "${1:-menu}" in
+  drivers) if [[ $EUID == 0 ]]; then exec bash drivers.sh --load; else exec bash drivers.sh; fi ;;
+  tunnel) exec bash tunnel.sh ;;
+  tunnel-off) exec systemctl disable --now switchcleaner-tunnel.service ;;
+  password) [[ $EUID == 0 ]] || { echo 'Utilise sudo switchcleaner password'; exit 1; }
+    python3 -E -s -B app.py set-password
+    chown root:switchcleaner /etc/switchcleaner/auth.json
+    systemctl restart switchcleaner.service ;;
+  status) systemctl --no-pager status switchcleaner.service ;;
+  logs) exec journalctl -u switchcleaner.service -n 60 --no-pager ;;
+  gui|menu|cli|ports|auto) exec python3 -E -s -B local.py "$@" ;;
+  *) echo 'switchcleaner [menu|ports|cli|gui|auto|drivers|status|logs|password|tunnel|tunnel-off]'; exit 1 ;;
+esac

@@ -1,0 +1,24 @@
+[Unit]
+Description=SwitchCleaner - consoles série
+After=local-fs.target
+[Service]
+Type=simple
+User=switchcleaner
+Group=switchcleaner
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/switchcleaner
+ExecStart=/usr/bin/python3 -E -s -B /opt/switchcleaner/app.py
+Restart=on-failure
+RestartSec=4
+StateDirectory=switchcleaner
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+[Install]
+WantedBy=multi-user.target

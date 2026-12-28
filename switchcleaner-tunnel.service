@@ -1,0 +1,18 @@
+[Unit]
+Description=Cloudflare Tunnel pour SwitchCleaner
+After=network-online.target switchcleaner.service
+Wants=network-online.target
+Requires=switchcleaner.service
+[Service]
+DynamicUser=yes
+LoadCredential=token:/etc/switchcleaner/tunnel.token
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token-file ${CREDENTIALS_DIRECTORY}/token
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+[Install]
+WantedBy=multi-user.target

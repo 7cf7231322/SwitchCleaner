@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+auth.json
+*.token
+backups/
+.env
+.venv/
