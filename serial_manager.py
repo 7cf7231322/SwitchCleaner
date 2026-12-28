@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 import serial
+from recovery import prompt_hint
 from serial.tools import list_ports
 
 BAUDS = (9600, 19200, 38400, 57600, 115200, 230400)
@@ -96,6 +97,8 @@ class Console:
         self.verified_profile = 'unknown'
         self.backup_ok = False
         self.deadline = 0
+        self.device_id = None
+        self.reset_until = 0
         self.job = ''
         self.decode = codecs.getincrementaldecoder('utf-8')('replace')
         parity = serial.PARITY_NONE if framing == '8N1' else serial.PARITY_EVEN
@@ -136,6 +139,7 @@ class Console:
             start = max(self.offset, min(cursor, self.offset + len(self.buffer)))
             return {"output": self.buffer[start - self.offset:], "cursor": self.offset + len(self.buffer),
                     "truncated": cursor < self.offset, "error": self.error, "connected": not self.stopped.is_set(),
+                    "prompt": prompt_hint(self.buffer), "reset_active": self.reset_until > time.monotonic(),
                     "hint": identify(self.buffer[-30000:]), "profile": self.verified_profile,
                     "backup_ok": self.backup_ok and time.monotonic() < self.deadline, "job": self.job, "path": self.path, "baud": self.baud}
 
@@ -178,6 +182,7 @@ class Console:
         if not self.io_lock.acquire(blocking=False): raise ValueError('Opération déjà en cours.')
         try:
             with self.lock:
+                self.reset_until = 0
                 self.job = 'Identification et sauvegarde Cisco'
                 self.backup_ok = False
                 self.verified_profile = 'unknown'
@@ -194,7 +199,10 @@ class Console:
                 raise ValueError('Configuration active incomplète ; nettoyage bloqué.')
             if not (re.search(r'(?:^|[\r\n])end\s*(?:[\r\n]|$)', startup) or re.search(r'not present|not found|non-volatile configuration memory is not present', startup, re.I)):
                 raise ValueError('Configuration de démarrage incomplète ; nettoyage bloqué.')
-            result = save('cisco2960', version + '\n\n=== RUNNING ===\n' + running + '\n\n=== STARTUP ===\n' + startup)
+            vlans = self._command('show vlan brief')
+            if not re.search(r'VLAN\s+Name\s+Status', vlans, re.I):
+                raise ValueError('Inventaire des VLAN incomplet. Nettoyage bloqué.')
+            result = save('cisco2960', version + '\n\n=== RUNNING ===\n' + running + '\n\n=== STARTUP ===\n' + startup + '\n\n=== VLAN (inventaire) ===\n' + vlans)
             with self.lock:
                 self.verified_profile = 'cisco2960'
                 self.backup_ok = bool(self._device_id(version))
@@ -211,24 +219,63 @@ class Console:
         match = re.search(r'(?:Processor board ID|System serial number\s*:)\s+([A-Za-z0-9-]{5,})', version, re.I)
         return match.group(1).upper() if match else None
 
-    def erase_startup(self, confirmation):
-        """Send only the documented command. Device confirmation remains manual."""
-        if confirmation != 'EFFACER ' + self.path:
+    def reset_step(self, action, confirmation):
+        """One irreversible operation per explicit approval. Never reply to device prompts."""
+        phrases = {'erase': 'EFFACER', 'vlan': 'VLAN', 'reload': 'REDEMARRER'}
+        if action not in phrases or confirmation != phrases[action] + ' ' + self.path:
             raise ValueError('Confirmation incorrecte.')
-        if not self.io_lock.acquire(blocking=False): raise ValueError('Opération déjà en cours.')
+        if not self.io_lock.acquire(blocking=False):
+            raise ValueError('Opération déjà en cours.')
         try:
             with self.lock:
-                if (not self.backup_ok or self.verified_profile != 'cisco2960' or
-                        time.monotonic() >= self.deadline or self.stopped.is_set() or
-                        not self.device_id or self.saved_cursor != self.offset + len(self.buffer)):
-                    raise ValueError('Sauvegarde Cisco validée exigée.')
-                self.backup_ok = False
-                self.verified_profile = 'unknown'
-            check = self._command('show version')
-            if identify(check) != 'cisco2960' or self._device_id(check) != self.device_id:
-                raise ValueError('Identité du switch modifiée. Effacement bloqué.')
-            self.port.write(b'erase startup-config\r')
-        finally: self.io_lock.release()
+                if self.stopped.is_set() or not self.device_id:
+                    raise ValueError('Identification et sauvegarde Cisco requises.')
+                if action == 'erase':
+                    if (not self.backup_ok or self.verified_profile != 'cisco2960' or
+                            time.monotonic() >= self.deadline or self.saved_cursor != self.offset + len(self.buffer)):
+                        raise ValueError('Sauvegarde expirée ou console modifiée. Recommence la sauvegarde.')
+                    self.backup_ok = False
+                    self.verified_profile = 'unknown'
+                    self.reset_until = 0
+                elif self.reset_until <= time.monotonic():
+                    raise ValueError('Séquence de nettoyage absente ou expirée.')
+                if not re.search(r'(?:^|[\r\n])[\w.-]+#\s*$', self.buffer[-512:]):
+                    raise ValueError('Retourne au prompt EXEC privilégié avant de poursuivre.')
+                self.job = 'Vérification du switch'
+            version = self._command('show version')
+            if identify(version) != 'cisco2960' or self._device_id(version) != self.device_id:
+                self.reset_until = 0
+                raise ValueError('Identité du switch modifiée. Action bloquée.')
+            if action == 'erase':
+                self.port.write(b'erase startup-config\r')
+                self.reset_until = time.monotonic() + 600
+                return 'Commande envoyée. Lis la demande sur le switch et vérifie le résultat avant la suite.'
+            if not re.search(r'\bWS-C2960-[A-Z0-9-]+\b',version,re.I):
+                raise ValueError('VLAN et redémarrage guidés réservés au 2960 classique autonome.')
+            startup = self._command('show startup-config')
+            if not re.search(r'startup-config is not present|non-volatile configuration memory is not present', startup, re.I):
+                raise ValueError('Absence de configuration de démarrage non confirmée. Arrêt.')
+            listing = self._command('dir flash:vlan.dat')
+            missing = re.search(r'No such file or directory|File not found', listing, re.I)
+            exists = re.search(r'^\s*\d+\s+-[rwx-]+\s+\d+\s+[^\r\n]*\bvlan\.dat\s*$',listing,re.M|re.I)
+            if action == 'vlan':
+                if missing and not exists:
+                    return 'Aucun fichier flash:vlan.dat. Le redémarrage peut être demandé.'
+                if not exists or missing:
+                    raise ValueError('Fichier VLAN non identifié avec certitude. Aucune suppression.')
+                self.port.write(b'delete flash:vlan.dat\r')
+                return 'Vérifie que la cible est uniquement vlan.dat avant de répondre sur la console.'
+            if not missing or exists:
+                raise ValueError('La disparition de flash:vlan.dat n’est pas confirmée.')
+            self.reset_until = 0
+            self.port.write(b'reload\r')
+            return 'Redémarrage demandé. Ne sauvegarde pas la configuration active si tu veux la remise à zéro.'
+        finally:
+            with self.lock: self.job = ''
+            self.io_lock.release()
+
+    def erase_startup(self, confirmation):
+        return self.reset_step('erase', confirmation)
 
     def close(self):
         self.stopped.set()

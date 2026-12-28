@@ -16,6 +16,9 @@ function controls(){
  const connected=!!active&&(!snapshot||snapshot.connected);
  $('disconnect').disabled=!active||busy;
  for(const id of ['capture','backup','command','confirm']) $(id).disabled=!connected||busy;
+ $('vlan').disabled=$('reload').disabled=!connected||busy||!snapshot?.reset_active;
+ $('phrases').textContent=active?['EFFACER','VLAN','REDEMARRER'].map((word,i)=>(i+1)+'. '+word+' '+active).join('\n'):'';
+ $('promptHint').textContent=snapshot?.prompt||'';
  $('erase').disabled=!connected||busy||!snapshot?.backup_ok;
  document.querySelectorAll('[data-key],#sendform button').forEach(el=>el.disabled=!connected||busy);
 }
@@ -70,6 +73,6 @@ $('secret').onchange=()=>{$('command').type=$('secret').checked?'password':'text
 $('clear').onclick=()=>{$('terminal').textContent='';};
 $('capture').onclick=()=>action(async()=>{const r=await api('/api/capture',{path:active});msg('Capture enregistrée : '+r.file);});
 $('backup').onclick=()=>action(async()=>{msg('Sauvegarde en cours… Attends le prompt.');const r=await api('/api/cisco-backup',{path:active});msg('Sauvegarde vérifiée : '+r.file);});
-$('erase').onclick=()=>action(async()=>{const r=await api('/api/erase',{path:active,confirmation:$('confirm').value});$('confirm').value='';msg(r.message);});
+for(const step of ['erase','vlan','reload']) $(step).onclick=()=>action(async()=>{const r=await api('/api/erase',{path:active,action:step,confirmation:$('confirm').value});$('confirm').value='';msg(r.message);});
 $('logout').onclick=async()=>{try{await api('/api/logout',{});location.href='/login';}catch(e){msg(e.message,true);}};
 controls();refresh();setInterval(refresh,3500);setInterval(poll,650);

@@ -17,7 +17,7 @@ dest=/opt/switchcleaner
 install -d -m 0755 "$dest" "$dest/static" "$dest/templates"
 install -d -m 0750 -o root -g switchcleaner /etc/switchcleaner
 install -d -m 0700 -o switchcleaner -g switchcleaner /var/lib/switchcleaner
-install -m 0644 app.py serial_manager.py local.py drivers.sh tunnel.sh "$dest/"
+install -m 0644 app.py serial_manager.py recovery.py local.py drivers.sh tunnel.sh "$dest/"
 install -m 0644 static/* "$dest/static/"
 install -m 0644 templates/* "$dest/templates/"
 install -m 0755 switchcleaner /usr/local/bin/switchcleaner

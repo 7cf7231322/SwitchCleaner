@@ -12,6 +12,6 @@ case "${1:-menu}" in
     systemctl restart switchcleaner.service ;;
   status) systemctl --no-pager status switchcleaner.service ;;
   logs) exec journalctl -u switchcleaner.service -n 60 --no-pager ;;
-  gui|menu|cli|ports|auto) exec python3 -E -s -B local.py "$@" ;;
+  gui|menu|cli|ports|guide|auto) exec python3 -E -s -B local.py "$@" ;;
   *) echo 'switchcleaner [menu|ports|cli|gui|auto|drivers|status|logs|password|tunnel|tunnel-off]'; exit 1 ;;
 esac

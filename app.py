@@ -16,6 +16,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from serial_manager import Manager, ports, BAUDS
 import serial
 from waitress import serve
+from recovery import HELP
 
 DATA = Path(os.environ.get('SWITCHCLEANER_DATA', '/var/lib/switchcleaner'))
 CONFIG = Path(os.environ.get('SWITCHCLEANER_CONFIG', '/etc/switchcleaner/auth.json'))
@@ -120,7 +121,7 @@ def create_app(auth=None, manager=None, data_dir=DATA):
     @app.get('/')
     @protected
     def index():
-        return render_template('index.html', csrf=csrf(), bauds=BAUDS)
+        return render_template('index.html', csrf=csrf(), bauds=BAUDS, recovery=HELP)
 
     @app.post('/api/logout')
     @protected
@@ -186,9 +187,11 @@ def create_app(auth=None, manager=None, data_dir=DATA):
     def erase():
         p = payload()
         con = manager.get(p.get('path'))
-        con.erase_startup(p.get('confirmation'))
-        audit('erase_startup_requested', con.path)
-        return jsonify(ok=True, message='Commande envoyée. Vérifie puis confirme directement sur le switch.')
+        action = p.get('action', 'erase')
+        if action not in ('erase','vlan','reload'): abort(400)
+        message = con.reset_step(action,p.get('confirmation'))
+        audit('reset_step_' + action, con.path)
+        return jsonify(ok=True, message=message)
 
     @app.get('/api/backups/<name>')
     @protected

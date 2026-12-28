@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 import serial
+from recovery import HELP
 from serial_manager import Console, ports, BAUDS, port_status
 
 def select_port():
@@ -60,7 +61,7 @@ def cli(path, baud):
                 print(clean(info['output']), end='', flush=True)
     threading.Thread(target=reader, daemon=True).start()
     try:
-        print('Mode ligne. /fin /capture /secret /espace /ctrlc /backup /effacer')
+        print('Mode ligne. /fin /capture /secret /espace /ctrlc /backup /effacer /vlan /redemarrer /aide')
         while not con.stopped.is_set():
             line = input()
             try:
@@ -72,6 +73,10 @@ def cli(path, baud):
                 elif line == '/backup': print(con.cisco_backup(save))
                 elif line == '/effacer':
                     con.erase_startup(input('Effacement irréversible. Tape EFFACER ' + path + ' : '))
+                elif line == '/aide': print(HELP)
+                elif line in ('/vlan','/redemarrer'):
+                    action, phrase = ('vlan','VLAN') if line == '/vlan' else ('reload','REDEMARRER')
+                    print(con.reset_step(action,input('Tape ' + phrase + ' ' + path + ' : ')))
                 elif line == '/espace': con.write(b' ')
                 elif line == '/ctrlc': con.write(b'\x03')
                 else: con.write((line + '\r').encode())
@@ -143,6 +148,7 @@ def gui():
                 display.see('end')
                 display.configure(state='disabled')
         root.after(200, poll)
+    ttk.Button(bottom, text='Guide', command=lambda: messagebox.showinfo('Récupération',HELP)).pack(side='left')
     refresh()
     ttk.Button(top, text='Actualiser', command=refresh).pack(side='left')
     button = ttk.Button(top, text='Connecter', command=toggle)
@@ -165,6 +171,7 @@ if __name__ == '__main__':
         if mode == 'menu':
             print('1. Terminal série   2. Détection de vitesse   3. Ports   4. Interface graphique')
             mode = {'1':'cli','2':'auto','3':'ports','4':'gui'}.get(input('Choix : '))
+        if mode == 'guide': print(HELP)
         if mode == 'gui': gui()
         if mode == 'ports':
             for item in ports(): print(item['path'], item['description'], item['hwid'])
